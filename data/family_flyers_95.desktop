@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Family Flyers ’95 Screensaver
+Comment=Pixel-art family sprites drifting through a retro starfield
+Exec=family_flyers_95
+TryExec=family_flyers_95
+Terminal=false
+StartupNotify=false
+Categories=Graphics;Screensaver;
+OnlyShowIn=XFCE;

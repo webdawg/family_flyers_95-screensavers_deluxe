@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "family-flyers-95-screensavers-deluxe"
+version = "0.1.0"
+description = "Original retro pixel-art family sprites for XFCE Screensaver"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+
+[project.scripts]
+family_flyers_95 = "family_flyers_95.app:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.data-files]
+"share/applications/screensavers" = ["data/family_flyers_95.desktop"]
