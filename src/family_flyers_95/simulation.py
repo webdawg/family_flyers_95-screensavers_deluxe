@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import math
 import random
 
+from .space import SpaceScene, SpaceTransition, make_space_scene
 from .sprites import ARTS, ASTEROID_ART, PILOT_ROWS, SHIP_ROWS, SpriteArt
 
 
@@ -167,6 +168,8 @@ class Simulation:
         count: int = 25,
         seed: int | None = None,
         ship_count: int = 6,
+        space_interval_min: float = 60.0,
+        space_interval_max: float = 300.0,
     ) -> None:
         if width <= 0 or height <= 0:
             raise ValueError("simulation dimensions must be positive")
@@ -174,6 +177,13 @@ class Simulation:
             raise ValueError("count must be at least one")
         if ship_count < 0:
             raise ValueError("ship_count cannot be negative")
+        if (
+            not math.isfinite(space_interval_min)
+            or not math.isfinite(space_interval_max)
+            or space_interval_min < 4.2
+            or space_interval_max < space_interval_min
+        ):
+            raise ValueError("space interval must be finite, at least 4.2 seconds, and max must be >= min")
         self.width = float(width)
         self.height = float(height)
         self.elapsed = 0.0
@@ -187,6 +197,11 @@ class Simulation:
         self.impacts: list[Impact] = []
         self.lasers: list[LaserBolt] = []
         self.speech_bubbles: list[SpeechBubble] = []
+        self.space_scene: SpaceScene = make_space_scene(self._random)
+        self.space_transition: SpaceTransition | None = None
+        self._space_interval_min = float(space_interval_min)
+        self._space_interval_max = float(space_interval_max)
+        self._space_scene_timer = self._random.uniform(self._space_interval_min, self._space_interval_max)
         self._shooting_star_timer = self._random.uniform(2.0, 3.5)
         self._action_timer = self._random.uniform(2.0, 4.0)
         self._asteroid_timer = self._random.uniform(10.0, 18.0)
@@ -446,6 +461,29 @@ class Simulation:
             flyby.remaining -= dt
         self.musical_flybys = [flyby for flyby in self.musical_flybys if flyby.remaining > 0.0]
 
+    def _advance_space_scenes(self, dt: float) -> None:
+        transition = self.space_transition
+        if transition is None:
+            self._space_scene_timer -= dt
+            if self._space_scene_timer <= 0.0:
+                self.space_transition = SpaceTransition(
+                    destination=make_space_scene(self._random),
+                    elapsed=0.0,
+                    duration=4.2,
+                    seed=self._random.getrandbits(64),
+                )
+            return
+
+        transition.elapsed += dt
+        if transition.elapsed >= transition.duration:
+            self.space_scene = transition.destination
+            self.space_transition = None
+            # Space the starts of successive transports 1–5 minutes apart.
+            self._space_scene_timer = max(
+                1.0,
+                self._random.uniform(self._space_interval_min, self._space_interval_max) - transition.duration,
+            )
+
     def _advance_random_actions(self, dt: float) -> None:
         for flyer in self.flyers:
             if flyer.action is None:
@@ -553,6 +591,7 @@ class Simulation:
         self._advance_lasers(dt)
         self._advance_asteroids(dt)
         self._advance_musical_flybys(dt)
+        self._advance_space_scenes(dt)
         for bubble in self.speech_bubbles:
             bubble.remaining -= dt
         self.speech_bubbles = [bubble for bubble in self.speech_bubbles if bubble.remaining > 0.0]

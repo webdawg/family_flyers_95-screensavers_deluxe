@@ -85,6 +85,16 @@ class SoundSchedulerTests(unittest.TestCase):
         self.assertEqual((event.sprite_name, event.effect, event.caption), ("musical_flyby", "space_melody", "DOO-DOO!"))
         self.assertEqual(played, ["space_melody"])
 
+    def test_warp_effect_returns_a_whoosh_caption(self):
+        player = SoundEffects(player=("paplay", "/usr/bin/paplay"), start_time=0)
+        played = []
+        player._play = lambda effect: played.append(effect) or True
+        transition = object()
+        event = player.play_effect(transition, "space_warp", "space_warp")
+        self.assertIs(event.sprite, transition)
+        self.assertEqual((event.sprite_name, event.effect, event.caption), ("space_warp", "space_warp", "WHOOSH!"))
+        self.assertEqual(played, ["space_warp"])
+
     def test_animal_and_retro_sprite_effects_are_selected(self):
         player = SoundEffects(player=("paplay", "/usr/bin/paplay"), start_time=0)
         played = []

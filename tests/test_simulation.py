@@ -271,6 +271,10 @@ class SimulationTests(unittest.TestCase):
             Simulation(0, 100)
         with self.assertRaises(ValueError):
             Simulation(100, 100, count=0)
+        with self.assertRaises(ValueError):
+            Simulation(100, 100, count=1, space_interval_min=3.0)
+        with self.assertRaises(ValueError):
+            Simulation(100, 100, count=1, space_interval_min=90.0, space_interval_max=60.0)
         simulation = Simulation(100, 100, count=1, seed=1)
         with self.assertRaises(ValueError):
             simulation.advance(-0.1)

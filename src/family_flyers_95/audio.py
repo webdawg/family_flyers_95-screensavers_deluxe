@@ -44,6 +44,7 @@ SOUND_CAPTIONS = {
     "retro_chime": "DING!",
     "boing": "BOING!",
     "space_melody": "DOO-DOO!",
+    "space_warp": "WHOOSH!",
 }
 
 
@@ -90,6 +91,7 @@ DURATIONS = {
     "retro_chime": 0.62,
     "boing": 0.58,
     "space_melody": 3.4,
+    "space_warp": 3.6,
 }
 
 
@@ -156,6 +158,12 @@ def _wav_bytes(effect: str) -> bytes:
                     value = 0.68 * math.sin(phase) + 0.22 * math.sin(phase * 2.0)
                     break
                 cursor += note_duration + 0.04
+        elif effect == "space_warp":
+            phase = math.tau * (170.0 * t + 125.0 * t * t / duration)
+            envelope = math.sin(math.pi * t / duration) ** 0.72
+            level = min(1.0, t / 0.11) * envelope * max(0.0, min(1.0, (duration - t) / 0.14))
+            turbulence = 0.16 * (noise.random() * 2.0 - 1.0)
+            value = 0.62 * math.sin(phase) + 0.2 * math.sin(phase * 0.52) + turbulence
         elif effect == "meow":
             bend = math.sin(math.pi * t / duration)
             frequency = 440.0 + 180.0 * bend - 70.0 * t / duration

@@ -17,6 +17,7 @@ from gi.repository import Gdk, GLib, Gtk
 
 from .audio import SoundEffects
 from .simulation import Flyer, Impact, Simulation, SpeechBubble
+from .space import CelestialBody, SpaceScene, SpaceTransition
 from .sprites import ARTS, ASTEROID_ART, PALETTE, PILOT_ROWS, SHIP_ROWS
 
 
@@ -203,6 +204,216 @@ def _draw_music_note(context: cairo.Context, x: float, y: float, size: float) ->
     context.restore()
 
 
+def _draw_celestial_body(
+    context: cairo.Context,
+    body: CelestialBody,
+    width: float,
+    height: float,
+    elapsed: float,
+    alpha: float,
+) -> None:
+    center_x = body.x * width
+    center_y = body.y * height
+    radius = body.radius * min(width, height)
+
+    if body.kind == "planet" and body.ringed:
+        context.save()
+        context.translate(center_x, center_y)
+        context.rotate(-0.24)
+        context.scale(1.0, 0.38)
+        context.arc(0.0, 0.0, radius * 1.55, 0.0, math.tau)
+        context.set_line_width(max(2.0, radius * 0.2))
+        context.set_source_rgba(*body.accent, 0.72 * alpha)
+        context.stroke()
+        context.restore()
+
+    if body.kind == "sun":
+        glow = cairo.RadialGradient(center_x, center_y, radius * 0.45, center_x, center_y, radius * 2.5)
+        glow.add_color_stop_rgba(0.0, *body.color, 0.42 * alpha)
+        glow.add_color_stop_rgba(1.0, *body.color, 0.0)
+        context.arc(center_x, center_y, radius * 2.5, 0.0, math.tau)
+        context.set_source(glow)
+        context.fill()
+
+    bright = tuple(min(1.0, channel * 1.28 + 0.06) for channel in body.color)
+    shade = cairo.RadialGradient(
+        center_x - radius * 0.34,
+        center_y - radius * 0.36,
+        radius * 0.04,
+        center_x,
+        center_y,
+        radius * 1.12,
+    )
+    shade.add_color_stop_rgba(0.0, *bright, alpha)
+    shade.add_color_stop_rgba(0.68, *body.color, 0.96 * alpha)
+    shade.add_color_stop_rgba(1.0, *body.accent, 0.9 * alpha)
+    context.arc(center_x, center_y, radius, 0.0, math.tau)
+    context.set_source(shade)
+    context.fill()
+
+    if body.kind == "planet" and body.banded:
+        context.save()
+        context.arc(center_x, center_y, radius * 0.98, 0.0, math.tau)
+        context.clip()
+        context.set_source_rgba(*body.accent, 0.36 * alpha)
+        for offset, band_height in ((-0.42, 0.13), (-0.08, 0.09), (0.28, 0.16)):
+            context.rectangle(
+                center_x - radius,
+                center_y + radius * offset,
+                radius * 2.0,
+                radius * band_height,
+            )
+            context.fill()
+        context.restore()
+
+    if body.kind == "planet" and body.ringed:
+        context.save()
+        context.translate(center_x, center_y)
+        context.rotate(-0.24)
+        context.scale(1.0, 0.38)
+        context.arc(0.0, 0.0, radius * 1.55, math.pi, math.tau)
+        context.set_line_width(max(1.0, radius * 0.075))
+        context.set_source_rgba(0.92, 0.84, 0.63, 0.8 * alpha)
+        context.stroke()
+        context.restore()
+
+    for moon_index in range(body.moons):
+        angle = elapsed * 0.12 + body.orbit_phase + math.tau * moon_index / max(1, body.moons)
+        moon_x = center_x + math.cos(angle) * radius * 1.85
+        moon_y = center_y + math.sin(angle) * radius * 0.88
+        moon_radius = max(2.0, radius * 0.14)
+        context.arc(moon_x, moon_y, moon_radius, 0.0, math.tau)
+        context.set_source_rgba(0.74, 0.82, 0.92, 0.78 * alpha)
+        context.fill()
+        context.arc(moon_x - moon_radius * 0.25, moon_y - moon_radius * 0.2, moon_radius * 0.68, 0.0, math.tau)
+        context.set_source_rgba(0.92, 0.94, 1.0, 0.48 * alpha)
+        context.fill()
+
+
+def _draw_space_scene(
+    context: cairo.Context,
+    scene: SpaceScene,
+    width: float,
+    height: float,
+    elapsed: float,
+    alpha: float = 1.0,
+) -> None:
+    if alpha <= 0.0:
+        return
+    context.save()
+    context.push_group()
+    context.set_antialias(cairo.ANTIALIAS_BEST)
+    context.set_source_rgb(*scene.background)
+    context.paint()
+
+    for x_ratio, y_ratio, strength in ((0.27, 0.34, 0.22), (0.76, 0.7, 0.15)):
+        x, y = x_ratio * width, y_ratio * height
+        radius = max(width, height) * 0.58
+        nebula = cairo.RadialGradient(x, y, 0.0, x, y, radius)
+        nebula.add_color_stop_rgba(0.0, *scene.nebula, strength)
+        nebula.add_color_stop_rgba(0.56, *scene.nebula, strength * 0.45)
+        nebula.add_color_stop_rgba(1.0, *scene.nebula, 0.0)
+        context.rectangle(0.0, 0.0, width, height)
+        context.set_source(nebula)
+        context.fill()
+
+    for star in scene.stars:
+        x, y = star.x * width, star.y * height
+        brightness = 0.28 + 0.55 * (0.5 + 0.5 * math.sin(elapsed * 1.4 + star.phase))
+        context.set_source_rgba(0.72, 0.84, 1.0, brightness)
+        if star.shape == "cross":
+            context.rectangle(x - star.size / 2.0, y - star.size * 2.0, star.size, star.size * 4.0)
+            context.rectangle(x - star.size * 2.0, y - star.size / 2.0, star.size * 4.0, star.size)
+            context.fill()
+        elif star.shape == "diamond":
+            context.move_to(x, y - star.size * 1.5)
+            context.line_to(x + star.size, y)
+            context.line_to(x, y + star.size * 1.5)
+            context.line_to(x - star.size, y)
+            context.close_path()
+            context.fill()
+        else:
+            context.rectangle(x, y, star.size, star.size)
+            context.fill()
+
+    for body in sorted(scene.bodies, key=lambda item: item.radius, reverse=True):
+        _draw_celestial_body(context, body, width, height, elapsed, alpha)
+
+    group = context.pop_group()
+    context.set_source(group)
+    context.paint_with_alpha(alpha)
+    context.restore()
+
+
+def _draw_warp_streaks(
+    context: cairo.Context,
+    transition: SpaceTransition,
+    width: float,
+    height: float,
+) -> None:
+    progress = transition.progress
+    intensity = math.sin(math.pi * progress)
+    if intensity <= 0.0:
+        return
+    rng = random.Random(transition.seed)
+    center_x, center_y = width / 2.0, height / 2.0
+    max_radius = math.hypot(width, height) * 0.62
+    context.save()
+    context.set_antialias(cairo.ANTIALIAS_BEST)
+    context.set_line_cap(cairo.LINE_CAP_ROUND)
+
+    # Expanding luminous ellipses create the feeling of flying through a tube.
+    for index in range(7):
+        depth = (index / 7.0 + progress * 0.9) % 1.0
+        radius_x = width * (0.08 + depth * 0.78)
+        radius_y = height * (0.08 + depth * 0.80)
+        ring_color = (0.42, 0.82, 1.0) if index % 2 == 0 else (0.82, 0.56, 1.0)
+        context.save()
+        context.translate(center_x, center_y)
+        context.scale(radius_x, radius_y)
+        context.arc(0.0, 0.0, 1.0, 0.0, math.tau)
+        context.set_line_width(max(0.001, 2.8 / min(radius_x, radius_y)))
+        context.set_source_rgba(*ring_color, intensity * (0.42 + 0.32 * (1.0 - depth)))
+        context.stroke()
+        context.restore()
+
+    for _ in range(90):
+        angle = rng.random() * math.tau
+        start = rng.random() * max_radius * (0.2 + progress * 0.55)
+        length = (18.0 + rng.random() * min(width, height) * 0.22) * intensity
+        end = min(max_radius, start + length)
+        x1 = center_x + math.cos(angle) * start
+        y1 = center_y + math.sin(angle) * start
+        x2 = center_x + math.cos(angle) * end
+        y2 = center_y + math.sin(angle) * end
+        color = rng.choice(((0.65, 0.86, 1.0), (1.0, 0.85, 0.62), (0.82, 0.69, 1.0)))
+        context.set_source_rgba(*color, intensity * rng.uniform(0.3, 0.82))
+        context.set_line_width(rng.choice((1.0, 1.3, 1.8)))
+        context.move_to(x1, y1)
+        context.line_to(x2, y2)
+        context.stroke()
+
+    context.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    context.set_font_size(24.0)
+    label = "WHOOSH!"
+    extents = context.text_extents(label)
+    padding = 14.0
+    box_width = extents.width + padding * 2.0
+    box_height = extents.height + 12.0
+    box_x = center_x - box_width / 2.0
+    box_y = height * 0.83
+    _rounded_rectangle(context, box_x, box_y, box_width, box_height, 10.0)
+    context.set_source_rgba(0.015, 0.035, 0.12, 0.82 * intensity)
+    context.fill_preserve()
+    context.set_line_width(2.0)
+    context.set_source_rgba(0.55, 0.86, 1.0, 0.9 * intensity)
+    context.stroke()
+    context.set_source_rgba(0.94, 0.98, 1.0, intensity)
+    context.move_to(box_x + padding - extents.x_bearing, box_y + 6.0 - extents.y_bearing)
+    context.show_text(label)
+    context.restore()
+
+
 def _draw_impact(context: cairo.Context, impact: Impact) -> None:
     progress = impact.progress
     alpha = max(0.0, 1.0 - progress)
@@ -247,11 +458,32 @@ def main(argv: list[str] | None = None) -> int:
         metavar="SECONDS",
         help="seconds between sprite sounds (default: 60)",
     )
+    parser.add_argument(
+        "--transport-interval-min",
+        type=float,
+        default=60.0,
+        metavar="SECONDS",
+        help="minimum seconds between planet/solar-system transports (default: 60)",
+    )
+    parser.add_argument(
+        "--transport-interval-max",
+        type=float,
+        default=300.0,
+        metavar="SECONDS",
+        help="maximum seconds between planet/solar-system transports (default: 300)",
+    )
     args = parser.parse_args(argv)
     if args.count < 1:
         parser.error("--count must be at least one")
     if args.sound_interval <= 0:
         parser.error("--sound-interval must be positive")
+    if (
+        not math.isfinite(args.transport_interval_min)
+        or not math.isfinite(args.transport_interval_max)
+        or args.transport_interval_min < 4.2
+        or args.transport_interval_max < args.transport_interval_min
+    ):
+        parser.error("transport interval bounds must be finite, min >= 4.2, and max >= min")
 
     Gtk.init([])
     sound_effects = SoundEffects(enabled=not args.mute, interval=args.sound_interval)
@@ -271,18 +503,14 @@ def main(argv: list[str] | None = None) -> int:
     area.set_can_focus(True)
     window.add(area)
 
-    simulation = Simulation(960, 540, count=args.count, seed=args.seed)
-    rng = random.Random(args.seed)
-    stars = [
-        (
-            rng.random(),
-            rng.random(),
-            rng.choice((1.0, 1.0, 2.0, 2.0, 3.0)),
-            rng.random(),
-            rng.choices(("dot", "cross", "diamond"), weights=(0.58, 0.28, 0.14), k=1)[0],
-        )
-        for _ in range(140)
-    ]
+    simulation = Simulation(
+        960,
+        540,
+        count=args.count,
+        seed=args.seed,
+        space_interval_min=args.transport_interval_min,
+        space_interval_max=args.transport_interval_max,
+    )
     last_tick = time.monotonic()
 
     def draw(_area: Gtk.DrawingArea, context: cairo.Context) -> bool:
@@ -291,27 +519,13 @@ def main(argv: list[str] | None = None) -> int:
         height = max(1, allocation.height)
         simulation.resize(width, height)
         context.set_antialias(cairo.ANTIALIAS_NONE)
-        context.set_source_rgb(*BACKGROUND)
-        context.paint()
-
-        for x_ratio, y_ratio, size, phase, shape in stars:
-            brightness = 0.32 + 0.4 * (0.5 + 0.5 * math.sin(simulation.elapsed * 1.4 + phase))
-            x, y = x_ratio * width, y_ratio * height
-            context.set_source_rgba(0.68, 0.82, 1.0, brightness)
-            if shape == "cross":
-                context.rectangle(x - size / 2.0, y - size * 2.0, size, size * 4.0)
-                context.rectangle(x - size * 2.0, y - size / 2.0, size * 4.0, size)
-                context.fill()
-            elif shape == "diamond":
-                context.move_to(x, y - size * 1.5)
-                context.line_to(x + size, y)
-                context.line_to(x, y + size * 1.5)
-                context.line_to(x - size, y)
-                context.close_path()
-                context.fill()
-            else:
-                context.rectangle(x, y, size, size)
-                context.fill()
+        transition = simulation.space_transition
+        _draw_space_scene(context, simulation.space_scene, width, height, simulation.elapsed)
+        if transition is not None:
+            progress = transition.progress
+            blend = progress * progress * (3.0 - 2.0 * progress)
+            _draw_space_scene(context, transition.destination, width, height, simulation.elapsed, blend)
+            _draw_warp_streaks(context, transition, width, height)
 
         for shooting_star in simulation.shooting_stars:
             alpha = max(0.0, min(1.0, shooting_star.remaining / shooting_star.lifetime))
@@ -420,6 +634,10 @@ def main(argv: list[str] | None = None) -> int:
         sound_event = sound_effects.tick(simulation, now)
         if sound_event is not None:
             simulation.show_speech_bubble(sound_event.sprite, sound_event.caption)
+        transition = simulation.space_transition
+        if transition is not None and transition.sound_pending:
+            sound_effects.play_effect(transition, "space_warp", "space_warp")
+            transition.sound_pending = False
         for impact in simulation.impacts:
             if impact.sound_pending:
                 impact_event = sound_effects.play_effect(impact.target, "asteroid", "boing")
