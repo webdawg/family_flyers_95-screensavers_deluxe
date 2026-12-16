@@ -1,7 +1,7 @@
 import unittest
 
 from family_flyers_95.simulation import Simulation
-from family_flyers_95.sprites import ARTS, GRID_LIMIT, PALETTE, PILOT_ROWS, SHIP_ROWS, TRANSPARENT
+from family_flyers_95.sprites import ARTS, ASTEROID_ART, GRID_LIMIT, PALETTE, PILOT_ROWS, SHIP_ROWS, TRANSPARENT
 
 
 class SpriteDataTests(unittest.TestCase):
@@ -11,7 +11,9 @@ class SpriteDataTests(unittest.TestCase):
             {
                 "cat", "dog", "spaceship", "mother", "father", "cow", "pig",
                 "sheep", "chicken", "dinosaur", "frog", "butterfly", "rocket",
-                "planet", "rainbow", "kite", "teddy_bear", "robot",
+                "planet", "rainbow", "kite", "teddy_bear", "robot", "astronaut",
+                "astronaut_orange", "space_shuttle", "galactic_cruiser", "moon", "star",
+                "ringed_planet",
             },
         )
 
@@ -34,6 +36,12 @@ class SpriteDataTests(unittest.TestCase):
             self.assertTrue(used <= PALETTE.keys(), f"unknown pixel in {art.name}")
             self.assertTrue(all(len(row) == art.width for row in art.padded_rows()))
 
+    def test_asteroid_art_fits_grid_and_uses_known_colors(self):
+        self.assertLessEqual(ASTEROID_ART.width, GRID_LIMIT)
+        self.assertLessEqual(ASTEROID_ART.height, GRID_LIMIT)
+        used = {pixel for row in ASTEROID_ART.rows for pixel in row if pixel != TRANSPARENT}
+        self.assertTrue(used <= PALETTE.keys())
+
     def test_pilot_ship_art_uses_known_colors(self):
         self.assertEqual(set(PILOT_ROWS), {"human_male", "human_female", "alien"})
         for name, rows in {"ship": SHIP_ROWS, **PILOT_ROWS}.items():
@@ -51,6 +59,128 @@ class SimulationTests(unittest.TestCase):
         self.assertEqual(len(simulation.ships), 6)
         self.assertEqual({ship.pilot for ship in simulation.ships}, set(PILOT_ROWS))
         self.assertEqual({ship.mode for ship in simulation.ships}, {"bounce", "wrap"})
+
+    def test_only_alien_pilots_fire_brief_laser_bolts(self):
+        simulation = Simulation(800, 600, count=1, seed=7)
+        for ship in simulation.ships:
+            ship.laser_timer = 0.01
+        simulation.advance(0.05)
+        self.assertEqual(len(simulation.lasers), 2)
+        self.assertTrue(all(laser.lifetime == 0.28 for laser in simulation.lasers))
+        self.assertTrue(all(laser.vx != 0 for laser in simulation.lasers))
+        self.assertTrue(all(ship.laser_timer > 0 for ship in simulation.ships if ship.pilot == "alien"))
+
+    def test_laser_bolts_expire(self):
+        simulation = Simulation(800, 600, count=1, seed=7)
+        next(ship for ship in simulation.ships if ship.pilot == "alien").laser_timer = 0.01
+        simulation.advance(0.05)
+        self.assertEqual(len(simulation.lasers), 1)
+        for _ in range(2):
+            simulation.advance(0.25)
+        self.assertEqual(simulation.lasers, [])
+
+    def test_asteroid_flyby_triggers_a_harmless_impact(self):
+        simulation = Simulation(800, 600, count=8, seed=21, ship_count=6)
+        sprite_count = len(simulation.flyers)
+        ship_count = len(simulation.ships)
+        simulation._asteroid_timer = 0.01
+        simulation.advance(0.05)
+        self.assertEqual(len(simulation.asteroids), 1)
+
+        for _ in range(10):
+            simulation.advance(0.25)
+            if not simulation.asteroids:
+                break
+
+        self.assertEqual(simulation.asteroids, [])
+        self.assertEqual(len(simulation.impacts), 1)
+        self.assertIn(simulation.impacts[0].target, simulation.flyers)
+        self.assertTrue(simulation.impacts[0].sound_pending)
+        self.assertGreater(simulation.impacts[0].max_radius, 0)
+        self.assertEqual(len(simulation.flyers), sprite_count)
+        self.assertEqual(len(simulation.ships), ship_count)
+        self.assertTrue(any(flyer.knockback_remaining > 0 for flyer in simulation.flyers))
+
+    def test_musical_galactic_ship_flyby_crosses_the_scene(self):
+        simulation = Simulation(800, 600, count=2, seed=31, ship_count=0)
+        sprite_count = len(simulation.flyers)
+        simulation._music_flyby_timer = 0.01
+        simulation.advance(0.05)
+        self.assertEqual(len(simulation.musical_flybys), 1)
+        flyby = simulation.musical_flybys[0]
+        self.assertEqual(flyby.art.name, "galactic_cruiser")
+        self.assertTrue(flyby.sound_pending)
+        self.assertNotEqual(flyby.vx, 0.0)
+        simulation.show_speech_bubble(flyby, "DOO-DOO!")
+        self.assertIs(simulation.speech_bubbles[0].target, flyby)
+
+        for _ in range(30):
+            simulation.advance(0.25)
+            if not simulation.musical_flybys:
+                break
+        self.assertEqual(simulation.musical_flybys, [])
+        self.assertEqual(len(simulation.flyers), sprite_count)
+        self.assertGreater(simulation._music_flyby_timer, 30.0)
+
+    def test_asteroid_only_upsets_nearby_sprites_then_they_settle(self):
+        simulation = Simulation(1400, 1000, count=3, seed=23, ship_count=0)
+        target, nearby, distant = simulation.flyers
+        target.x, target.y = 100.0, 100.0
+        nearby.x, nearby.y = 210.0, 120.0
+        distant.x, distant.y = 1100.0, 800.0
+        distant_velocity = (distant.vx, distant.vy)
+        simulation._trigger_asteroid_impact(target)
+
+        self.assertGreater(target.knockback_remaining, 0)
+        self.assertGreater(nearby.knockback_remaining, 0)
+        self.assertEqual(distant.knockback_remaining, 0)
+        self.assertEqual((distant.vx, distant.vy), distant_velocity)
+        self.assertGreater(target.knockback_height, 30.0)
+        self.assertNotEqual(target.knockback_rotation, 0.0)
+        self.assertGreater((target.vx**2 + target.vy**2) ** 0.5, target.base_speed + 100.0)
+
+        for _ in range(8):
+            simulation.advance(0.25)
+        for flyer in (target, nearby):
+            speed = (flyer.vx**2 + flyer.vy**2) ** 0.5
+            self.assertEqual(flyer.knockback_remaining, 0)
+            self.assertAlmostEqual(speed, flyer.base_speed)
+
+
+    def test_asteroid_impacts_are_infrequent(self):
+        simulation = Simulation(800, 600, count=2, seed=22, ship_count=0)
+        simulation._asteroid_timer = 0.01
+        simulation.advance(0.05)
+        for _ in range(30):
+            simulation.advance(0.25)
+        self.assertEqual(simulation.asteroids, [])
+        self.assertEqual(len(simulation.impacts), 0)
+
+    def test_sound_bubble_tracks_its_sprite_and_expires(self):
+        simulation = Simulation(800, 600, count=1, seed=9, ship_count=0)
+        flyer = simulation.flyers[0]
+        simulation.show_speech_bubble(flyer, "MEOW!")
+        bubble = simulation.speech_bubbles[0]
+        self.assertIs(bubble.target, flyer)
+        self.assertEqual(bubble.text, "MEOW!")
+        simulation.advance(0.25)
+        self.assertAlmostEqual(bubble.remaining, 2.15)
+        for _ in range(9):
+            simulation.advance(0.25)
+        self.assertEqual(simulation.speech_bubbles, [])
+
+    def test_random_sprite_action_starts_and_expires(self):
+        simulation = Simulation(800, 600, count=5, seed=9, ship_count=0)
+        simulation._action_timer = 0.01
+        simulation.advance(0.05)
+        active = [flyer for flyer in simulation.flyers if flyer.action is not None]
+        self.assertEqual(len(active), 1)
+        self.assertIn(active[0].action, {"stretch", "spin", "sparkle"})
+        self.assertGreaterEqual(active[0].action_duration, 0.75)
+        self.assertLessEqual(active[0].action_duration, 1.25)
+        for _ in range(6):
+            simulation.advance(0.25)
+        self.assertTrue(all(flyer.action is None for flyer in simulation.flyers))
 
     def test_bouncing_ship_turns_around_at_edge(self):
         simulation = Simulation(320, 240, count=1, seed=2)
@@ -80,6 +210,11 @@ class SimulationTests(unittest.TestCase):
     def test_population_cycles_through_every_sprite_kind(self):
         simulation = Simulation(800, 600, count=len(ARTS), seed=7)
         self.assertEqual({flyer.art.name for flyer in simulation.flyers}, {art.name for art in ARTS})
+
+    def test_default_population_includes_every_new_space_sprite(self):
+        simulation = Simulation(1200, 800, seed=7)
+        self.assertEqual(len(simulation.flyers), len(ARTS))
+        self.assertTrue({"astronaut", "astronaut_orange", "space_shuttle", "galactic_cruiser", "moon", "star", "ringed_planet"} <= {flyer.art.name for flyer in simulation.flyers})
 
     def test_seed_makes_initial_population_repeatable(self):
         first = Simulation(800, 600, count=8, seed=123)
